@@ -37,3 +37,5 @@ Thumbs.db
 # Project secrets
 .env
 .env.*
+
+build_*/
