@@ -1,0 +1,39 @@
+# --- Python ---
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.pyd.*
+*.so
+*.dylib
+*.egg-info/
+.eggs/
+build/
+dist/
+.coverage
+htmlcov/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pyre/
+.pytype/
+.python-version
+
+# Virtual envs
+.venv/
+venv/
+env/
+
+# OS junk
+.DS_Store
+Thumbs.db
+
+# Editors/IDEs
+.idea/
+*.iml
+.vscode/
+*.swp
+
+# Project secrets
+.env
+.env.*

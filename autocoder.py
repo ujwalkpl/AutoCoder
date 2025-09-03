@@ -15,9 +15,6 @@ MODEL    = os.getenv("MODEL", "gpt-4o-mini")
 assert API_KEY, "Set API_KEY in .env"
 CHAT_URL = BASE_URL.rstrip("/") + "/v1/chat/completions"
 
-# ---------------------------
-# LLM helper (OpenAI-compatible)
-# ---------------------------
 def llm(messages: List[Dict[str, str]], temperature=0.2, max_tokens=2000) -> str:
     headers = {"Authorization": f"Bearer {API_KEY}", "Content-Type": "application/json"}
     payload = {"model": MODEL, "messages": messages, "temperature": temperature, "max_tokens": max_tokens}
@@ -48,9 +45,6 @@ def write_files(root: pathlib.Path, files: Dict[str, str]):
         fp.parent.mkdir(parents=True, exist_ok=True)
         fp.write_text(code, encoding="utf-8")
 
-# ---------------------------
-# State model
-# ---------------------------
 class Spec(BaseModel):
     package_name: str
     modules: List[str] = Field(..., description="Python module filenames inside src/<package_name>/ (e.g., utils.py)")
@@ -70,7 +64,15 @@ class BuildState(BaseModel):
 # ---------------------------
 PLANNER_SYS = """You are a senior software planner.
 Produce a JSON spec for a small, modular Python package that fulfills the user's request.
-Keep modules small and focused. Return ONLY JSON with keys: package_name, modules, summary."""
+
+Return STRICT JSON with keys:
+- package_name: string, pythonic, no spaces
+- modules: array of STRINGS with .py filenames (e.g., ["gcd_lcm.py","prime.py"])
+- summary: short string
+
+Rules:
+- modules MUST be strings, not objects; each is a filename under src/<package_name>/
+- No extra keys. No comments. JSON only."""
 
 CODER_SYS = """You are a precise Python code generator.
 You will output files using the exact patch format:
@@ -99,13 +101,58 @@ def plan_spec(state: BuildState) -> BuildState:
         {"role": "user", "content": f"User request:\n{state.user_request}\nRespond with JSON only."},
     ]
     content = llm(messages)
+
+    def _normalize(content_str: str) -> dict:
+        import json, re
+        data = json.loads(content_str)
+
+        # Ensure required keys
+        pkg = data.get("package_name", "package").strip()
+        pkg = re.sub(r"[^a-zA-Z0-9_]", "_", pkg)
+        pkg = pkg.lower() or "package"
+
+        modules = data.get("modules", [])
+        norm_modules: list[str] = []
+
+        for m in modules:
+            if isinstance(m, str):
+                fname = m.strip()
+            elif isinstance(m, dict):
+                # accept {"name":"prime", ...} or {"filename":"prime.py", ...}
+                fname = (m.get("filename") or m.get("name") or "").strip()
+            else:
+                fname = ""
+
+            if not fname:
+                continue
+            # enforce .py and no path parts
+            fname = fname.split("/")[-1]
+            if not fname.endswith(".py"):
+                fname += ".py"
+            norm_modules.append(fname)
+
+        # dedupe, keep order
+        seen = set()
+        norm_modules = [x for x in norm_modules if not (x in seen or seen.add(x))]
+        if not norm_modules:
+            norm_modules = ["core.py"]
+
+        summary = str(data.get("summary", f"{pkg} package")).strip()
+
+        return {
+            "package_name": pkg,
+            "modules": norm_modules,
+            "summary": summary,
+        }
+
     try:
-        spec = Spec.model_validate_json(content)
-    except ValidationError:
-        # Retry once by asking for valid JSON
-        content = llm(messages + [{"role": "user", "content": "Return strictly valid JSON, no prose."}])
-        spec = Spec.model_validate_json(content)
-    state.spec = spec
+        normalized = _normalize(content)
+    except Exception:
+        # Retry once asking strictly for valid JSON with modules as strings
+        content = llm(messages + [{"role": "user", "content": "Return STRICT JSON. modules must be an array of strings like [\"a.py\",\"b.py\"]."}])
+        normalized = _normalize(content)
+
+    state.spec = Spec.model_validate(normalized)
     return state
 
 def generate_code(state: BuildState) -> Dict[str, str]:

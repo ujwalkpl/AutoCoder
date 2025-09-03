@@ -1,0 +1,5 @@
+requests
+pydantic
+typer
+pytest
+python-dotenv
